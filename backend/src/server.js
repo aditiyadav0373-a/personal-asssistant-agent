@@ -15,7 +15,7 @@ app.use(express.json({ limit: "64kb" }));
 app.get("/api", (req, res) => {
   res.json({
     success: true,
-    aiConfigured: Boolean(process.env.GEMINI_API_KEY)
+    aiConfigured: Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY)
   });
 });
 

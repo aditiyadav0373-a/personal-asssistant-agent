@@ -7,6 +7,31 @@ const maxRequestsPerWindow = 15;
 const maxMessages = 20;
 const maxMessageLength = 4_000;
 const defaultModel = "gemini-3.8-flash";
+const defaultFallbackModel = "gemini-3.5-flash-lite";
+
+async function requestGemini(model, contents, apiKey) {
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: "You are Mitra, a helpful personal assistant. Be warm, clear, and concise. Keep advice suitable for teenagers. Ask a short clarifying question when it would help. Never claim to have completed an action outside this chat." }]
+        },
+        contents,
+        generationConfig: { temperature: 0.7, maxOutputTokens: 700 }
+      }),
+      signal: AbortSignal.timeout(15_000)
+    }
+  );
+
+  const result = await response.json().catch(() => ({}));
+  return { response, result };
+}
 
 router.post("/", async (req, res) => {
   const now = Date.now();
@@ -25,7 +50,8 @@ router.post("/", async (req, res) => {
     }
   }
 
-  if (!process.env.GEMINI_API_KEY) {
+  const geminiApiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY;
+  if (!geminiApiKey) {
     return res.status(503).json({
       error: "Gemini is not configured yet. Add GEMINI_API_KEY to the backend environment and redeploy."
     });
@@ -50,6 +76,8 @@ router.post("/", async (req, res) => {
 
   const configuredModel = process.env.GEMINI_MODEL || defaultModel;
   const model = /^[a-zA-Z0-9._-]+$/.test(configuredModel) ? configuredModel : defaultModel;
+  const configuredFallback = process.env.GEMINI_FALLBACK_MODEL || defaultFallbackModel;
+  const fallbackModel = /^[a-zA-Z0-9._-]+$/.test(configuredFallback) ? configuredFallback : defaultFallbackModel;
   const recentMessages = messages.slice(-maxMessages);
   if (recentMessages[0].role === "assistant") recentMessages.shift();
   const contents = recentMessages.map(({ role, content }) => ({
@@ -58,37 +86,37 @@ router.post("/", async (req, res) => {
   }));
 
   try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": process.env.GEMINI_API_KEY
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: "You are Mitra, a helpful personal assistant. Be warm, clear, and concise. Keep advice suitable for teenagers. Ask a short clarifying question when it would help. Never claim to have completed an action outside this chat." }]
-          },
-          contents,
-          generationConfig: { temperature: 0.7, maxOutputTokens: 700 }
-        }),
-        signal: AbortSignal.timeout(45_000)
-      }
-    );
+    let upstream = await requestGemini(model, contents, geminiApiKey);
+
+    for (let attempt = 0; attempt < 1 && [500, 503, 504].includes(upstream.response.status); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
+      upstream = await requestGemini(model, contents, geminiApiKey);
+    }
+
+    if (!upstream.response.ok && [500, 503, 504].includes(upstream.response.status) && fallbackModel !== model) {
+      console.warn(`Gemini model ${model} is temporarily unavailable; trying ${fallbackModel}`);
+      upstream = await requestGemini(fallbackModel, contents, geminiApiKey);
+    }
+
+    const { response, result } = upstream;
 
     if (!response.ok) {
-      console.error(`Gemini request failed with HTTP ${response.status}`);
+      console.error(`Gemini request failed with HTTP ${response.status} (${result.error?.status || "unknown"})`);
       if (response.status === 401 || response.status === 403) {
         return res.status(502).json({ error: "Gemini rejected the API key. Check the key in the backend environment." });
       }
       if (response.status === 429) {
         return res.status(429).json({ error: "Gemini is busy or its quota is used up. Try again later." });
       }
+      if ([500, 503, 504].includes(response.status)) {
+        return res.status(503).json({ error: "Gemini is temporarily overloaded. Automatic retries were tried; wait a little and send again." });
+      }
+      if (response.status === 404) {
+        return res.status(502).json({ error: `Gemini model ${fallbackModel} is unavailable for this API key. Check model access in Google AI Studio.` });
+      }
       return res.status(502).json({ error: "Gemini could not answer right now. Try again in a moment." });
     }
 
-    const result = await response.json();
     const reply = result.candidates?.[0]?.content?.parts
       ?.map((part) => part.text || "")
       .join("")

@@ -6,7 +6,11 @@ const suggestions = [
   { icon: '↗', title: 'Write something', prompt: 'Help me write a friendly email' },
   { icon: '◎', title: 'Get organized', prompt: 'Give me a simple way to get organized' },
 ]
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '')
+const configuredApiUrl = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
+const pointsToLocalMachine = /^https?:\/\/(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(?::\d+)?$/i.test(configuredApiUrl)
+const API_BASE_URL = import.meta.env.PROD && pointsToLocalMachine
+  ? ''
+  : configuredApiUrl || (import.meta.env.DEV ? 'http://localhost:5000' : '')
 
 function App() {
   const [messages, setMessages] = useState([])
@@ -19,6 +23,12 @@ function App() {
   const endRef = useRef(null)
 
   useEffect(() => {
+    if (!API_BASE_URL) {
+      setApiOnline(false)
+      setGeminiReady(false)
+      return
+    }
+
     fetch(`${API_BASE_URL}/api`, { signal: AbortSignal.timeout(5000) })
       .then(async (response) => {
         const health = await response.json()
@@ -47,6 +57,10 @@ function App() {
     inputRef.current?.focus()
 
     try {
+      if (!API_BASE_URL) {
+        throw new Error('Backend URL is not configured. Set VITE_API_BASE_URL in the frontend deployment settings and redeploy.')
+      }
+
       const response = await fetch(`${API_BASE_URL}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -56,7 +70,7 @@ function App() {
             content: messageContent,
           })),
         }),
-        signal: AbortSignal.timeout(50_000),
+        signal: AbortSignal.timeout(60_000),
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || 'Mitra could not reply. Please try again.')
@@ -121,7 +135,7 @@ function App() {
             <span className={`connection-dot ${apiOnline === false || (apiOnline && !geminiReady) ? 'offline' : ''}`} />
             <div>
               <strong>{apiOnline === null ? 'Connecting…' : !apiOnline ? 'Backend offline' : geminiReady ? 'Gemini is ready' : 'Gemini key missing'}</strong>
-              <span>{apiOnline ? (geminiReady ? 'AI replies are active' : 'Set GEMINI_API_KEY in backend') : apiOnline === false ? 'Check backend URL or deployment' : 'Checking the backend API'}</span>
+              <span>{apiOnline ? (geminiReady ? 'AI replies are active' : 'Set GEMINI_API_KEY in backend') : apiOnline === false ? (API_BASE_URL ? 'Check backend URL or deployment' : 'Set VITE_API_BASE_URL in frontend deployment') : 'Checking the backend API'}</span>
             </div>
           </div>
           <button className="profile-button">
