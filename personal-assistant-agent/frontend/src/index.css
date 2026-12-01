@@ -1,0 +1,33 @@
+:root {
+  font-family: 'DM Sans', 'Segoe UI', sans-serif;
+  color: #202124;
+  background: #fbfaf8;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  --ink: #202124;
+  --muted: #898b91;
+  --line: #eeece8;
+  --plum: #6d4ce0;
+  --plum-light: #f0edff;
+}
+
+* { box-sizing: border-box; }
+
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+
+button, textarea { font: inherit; }
+
+button { cursor: pointer; }
+
+button:focus-visible, textarea:focus-visible, a:focus-visible {
+  outline: 3px solid rgba(109, 76, 224, .32);
+  outline-offset: 3px;
+}
+
+::selection { background: #e6dfff; color: #3f2a9c; }
+
+#root { min-height: 100vh; }
