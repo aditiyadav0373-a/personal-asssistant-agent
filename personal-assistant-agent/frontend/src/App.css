@@ -57,6 +57,9 @@
 .message-content { max-width: min(82%, 590px); }
 .message-author { display: block; color: #827e88; margin: 1px 0 6px; font-size: 10px; font-weight: 700; }
 .message-content p { margin: 0; color: #4e4b53; font-size: 13px; line-height: 1.75; white-space: pre-wrap; }
+.message-content.error p { color: #a54c46; }
+.typing-indicator { color: #8c8791 !important; animation: typing-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes typing-pulse { from { opacity: .45; } to { opacity: 1; } }
 .message-row.user .message-content { padding: 11px 14px; border-radius: 13px 4px 13px 13px; background: #f0edff; max-width: min(75%, 500px); }
 .message-row.user .message-author { display: none; }
 .message-row.user .message-content p { color: #4f4380; }

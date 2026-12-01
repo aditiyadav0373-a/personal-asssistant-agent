@@ -6,59 +6,89 @@ const suggestions = [
   { icon: '↗', title: 'Write something', prompt: 'Help me write a friendly email' },
   { icon: '◎', title: 'Get organized', prompt: 'Give me a simple way to get organized' },
 ]
-
-function previewReply(message) {
-  const text = message.toLowerCase()
-  if (text.includes('plan') || text.includes('day')) {
-    return 'Let’s make your day feel manageable. Write down everything you need to do, choose the three most important things, and give each one a time slot. Remember to leave a little breathing room between tasks.'
-  }
-  if (text.includes('email') || text.includes('write')) {
-    return 'Sure! Tell me who the message is for, what you want to say, and the tone you’d like. I can help you shape it into a clear, friendly draft.'
-  }
-  if (text.includes('organ')) {
-    return 'Try a quick 10-minute reset: pick one small area, sort items into keep, move, and recycle piles, then put away just the things you use most. Small wins count.'
-  }
-  return 'Thanks for sharing that. I’m in preview mode right now, so my replies are examples. Once the AI service is connected, I’ll be able to help with your message for real.'
-}
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '')
 
 function App() {
   const [messages, setMessages] = useState([])
   const [draft, setDraft] = useState('')
   const [apiOnline, setApiOnline] = useState(null)
-  const [copied, setCopied] = useState(false)
+  const [geminiReady, setGeminiReady] = useState(false)
+  const [isSending, setIsSending] = useState(false)
+  const [copiedMessageId, setCopiedMessageId] = useState(null)
   const inputRef = useRef(null)
   const endRef = useRef(null)
 
   useEffect(() => {
-    fetch('http://localhost:5000/api', { signal: AbortSignal.timeout(4000) })
-      .then((response) => setApiOnline(response.ok))
-      .catch(() => setApiOnline(false))
+    fetch(`${API_BASE_URL}/api`, { signal: AbortSignal.timeout(5000) })
+      .then(async (response) => {
+        const health = await response.json()
+        setApiOnline(response.ok)
+        setGeminiReady(response.ok && health.aiConfigured === true)
+      })
+      .catch(() => {
+        setApiOnline(false)
+        setGeminiReady(false)
+      })
   }, [])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [messages])
+  }, [messages, isSending])
 
-  function sendMessage(value = draft) {
+  async function sendMessage(value = draft) {
     const content = value.trim()
-    if (!content) return
-    setMessages((current) => [
-      ...current,
-      { id: `${Date.now()}-user`, role: 'user', content },
-      { id: `${Date.now()}-assistant`, role: 'assistant', content: previewReply(content) },
-    ])
+    if (!content || isSending) return
+    const userMessage = { id: `${Date.now()}-user`, role: 'user', content }
+    const conversation = [...messages, userMessage]
+    setMessages(conversation)
     setDraft('')
-    setCopied(false)
+    setCopiedMessageId(null)
+    setIsSending(true)
     inputRef.current?.focus()
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: conversation.filter((message) => !message.isError).slice(-20).map(({ role, content: messageContent }) => ({
+            role,
+            content: messageContent,
+          })),
+        }),
+        signal: AbortSignal.timeout(50_000),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Mitra could not reply. Please try again.')
+      setMessages((current) => [...current, {
+        id: `${Date.now()}-assistant`,
+        role: 'assistant',
+        content: data.reply,
+      }])
+    } catch (error) {
+      const content = error.name === 'TypeError'
+        ? 'I can’t reach the backend. Check the API URL and make sure the backend is deployed.'
+        : error.name === 'TimeoutError'
+          ? 'The reply took too long. Please try again.'
+          : error.message
+      setMessages((current) => [...current, {
+        id: `${Date.now()}-assistant-error`,
+        role: 'assistant',
+        content,
+        isError: true,
+      }])
+    } finally {
+      setIsSending(false)
+    }
   }
 
   async function copyMessage(content) {
     try {
       await navigator.clipboard.writeText(content)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1600)
+      setCopiedMessageId(content)
+      window.setTimeout(() => setCopiedMessageId(null), 1600)
     } catch {
-      setCopied(false)
+      setCopiedMessageId(null)
     }
   }
 
@@ -88,10 +118,10 @@ function App() {
 
         <div className="sidebar-bottom">
           <div className="connection-card">
-            <span className={`connection-dot ${apiOnline === false ? 'offline' : ''}`} />
+            <span className={`connection-dot ${apiOnline === false || (apiOnline && !geminiReady) ? 'offline' : ''}`} />
             <div>
-              <strong>{apiOnline === null ? 'Connecting…' : apiOnline ? 'Backend connected' : 'Backend offline'}</strong>
-              <span>{apiOnline === true ? 'Ready on localhost:5000' : apiOnline === false ? 'Check the backend terminal' : 'Checking your local API'}</span>
+              <strong>{apiOnline === null ? 'Connecting…' : !apiOnline ? 'Backend offline' : geminiReady ? 'Gemini is ready' : 'Gemini key missing'}</strong>
+              <span>{apiOnline ? (geminiReady ? 'AI replies are active' : 'Set GEMINI_API_KEY in backend') : apiOnline === false ? 'Check backend URL or deployment' : 'Checking the backend API'}</span>
             </div>
           </div>
           <button className="profile-button">
@@ -105,7 +135,7 @@ function App() {
       <section className="workspace" id="home">
         <header className="topbar">
           <div className="mobile-brand"><span className="brand-mark">m</span> mitra<span>.</span></div>
-          <div className="topbar-status"><span className="status-pulse" /> Personal Assistant <span className="preview-tag">PREVIEW</span></div>
+          <div className="topbar-status"><span className="status-pulse" /> Personal Assistant <span className="preview-tag">{geminiReady ? 'GEMINI LIVE' : 'SETUP'}</span></div>
           <button className="help-button" title="Help" aria-label="Help">?</button>
         </header>
 
@@ -119,7 +149,7 @@ function App() {
 
               <div className="suggestion-grid">
                 {suggestions.map((suggestion) => (
-                  <button className="suggestion-card" key={suggestion.title} onClick={() => sendMessage(suggestion.prompt)}>
+                  <button className="suggestion-card" key={suggestion.title} onClick={() => sendMessage(suggestion.prompt)} disabled={isSending}>
                     <span className="suggestion-icon">{suggestion.icon}</span>
                     <span>{suggestion.title}</span>
                     <span className="suggestion-arrow">↗</span>
@@ -132,18 +162,24 @@ function App() {
               {messages.map((message) => (
                 <article className={`message-row ${message.role}`} key={message.id}>
                   {message.role === 'assistant' && <span className="message-avatar">✳</span>}
-                  <div className="message-content">
+                  <div className={`message-content ${message.isError ? 'error' : ''}`}>
                     <span className="message-author">{message.role === 'user' ? 'You' : 'Mitra'}</span>
                     <p>{message.content}</p>
                     {message.role === 'assistant' && (
                       <button className="copy-button" onClick={() => copyMessage(message.content)} aria-label="Copy reply">
-                        {copied ? '✓ Copied' : '▢ Copy'}
+                        {copiedMessageId === message.content ? '✓ Copied' : '▢ Copy'}
                       </button>
                     )}
                   </div>
                   {message.role === 'user' && <span className="user-avatar">A</span>}
                 </article>
               ))}
+              {isSending && (
+                <article className="message-row assistant" aria-label="Mitra is replying">
+                  <span className="message-avatar">✳</span>
+                  <div className="message-content"><span className="message-author">Mitra</span><p className="typing-indicator">Thinking…</p></div>
+                </article>
+              )}
               <div ref={endRef} />
             </div>
           )}
@@ -166,11 +202,11 @@ function App() {
               rows="1"
             />
             <div className="composer-footer">
-              <span className="composer-hint">Preview replies are examples for now</span>
-              <button className="send-button" type="submit" disabled={!draft.trim()} aria-label="Send message">↑</button>
+              <span className="composer-hint">{isSending ? 'Mitra is thinking…' : geminiReady ? 'Replies powered by Gemini' : 'Add the Gemini key to enable replies'}</span>
+              <button className="send-button" type="submit" disabled={!draft.trim() || isSending} aria-label="Send message">↑</button>
             </div>
           </form>
-          <p className="fine-print">Mitra is a work in progress. Double-check anything important.</p>
+          <p className="fine-print">Gemini can make mistakes. Double-check anything important.</p>
         </div>
       </section>
     </main>
